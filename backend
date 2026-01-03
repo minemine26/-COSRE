@@ -1,0 +1,188 @@
+1: Tạo môi trường & cài thư viện
+python -m venv venv
+source venv/bin/activate   # Windows: venv\Scripts\activate
+
+pip install fastapi uvicorn sqlalchemy psycopg2-binary
+pip install python-jose passlib[bcrypt]
+pip install python-multipart
+pip install python-dotenv
+pip install cors
+2: Cấu trúc thư mục backend (QUAN TRỌNG)
+backend/
+│── app/
+│   ├── main.py
+│   ├── database.py
+│   ├── models/
+│   │   ├── user.py
+│   │   ├── role.py
+│   │   └── __init__.py
+│   ├── schemas/
+│   │   ├── user.py
+│   │   ├── auth.py
+│   │   └── __init__.py
+│   ├── routers/
+│   │   ├── auth.py
+│   │   ├── user.py
+│   │   ├── class_.py
+│   │   └── project.py
+│   ├── core/
+│   │   ├── security.py
+│   │   ├── config.py
+│   │   └── dependencies.py
+│   └── __init__.py
+│
+└── .env
+3: Cấu hình Database (database.py)
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker, declarative_base
+
+DATABASE_URL = "postgresql://postgres:password@localhost:5432/cosre"
+
+engine = create_engine(DATABASE_URL)
+SessionLocal = sessionmaker(bind=engine)
+
+Base = declarative_base()
+4 Cấu hình bảo mật & JWT (core/security.py)
+from passlib.context import CryptContext
+from jose import jwt
+from datetime import datetime, timedelta
+
+SECRET_KEY = "SECRET_KEY_COSRE"
+ALGORITHM = "HS256"
+ACCESS_TOKEN_EXPIRE_MINUTES = 60
+
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+def hash_password(password: str):
+    return pwd_context.hash(password)
+
+def verify_password(password, hashed):
+    return pwd_context.verify(password, hashed)
+
+def create_access_token(data: dict):
+    to_encode = data.copy()
+    expire = datetime.utcnow() + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    to_encode.update({"exp": expire})
+    return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+5. Model User & Role (models/user.py, models/role.py)
+models/role.py
+
+from sqlalchemy import Column, Integer, String
+from app.database import Base
+
+class Role(Base):
+    __tablename__ = "roles"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String, unique=True)
+
+models/user.py
+
+from sqlalchemy import Column, Integer, String, ForeignKey
+from app.database import Base
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True)
+    full_name = Column(String)
+    email = Column(String, unique=True)
+    password = Column(String)
+    role_id = Column(Integer, ForeignKey("roles.id"))
+6.Module Authentication (routers/auth.py)
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+from app.database import SessionLocal
+from app.models.user import User
+from app.core.security import hash_password, verify_password, create_access_token
+
+router = APIRouter(prefix="/auth", tags=["Authentication"])
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+@router.post("/register")
+def register(email: str, password: str, db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.email == email).first()
+    if user:
+        raise HTTPException(status_code=400, detail="Email exists")
+
+    new_user = User(
+        email=email,
+        password=hash_password(password)
+    )
+    db.add(new_user)
+    db.commit()
+    return {"message": "Register success"}
+
+@router.post("/login")
+def login(email: str, password: str, db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.email == email).first()
+    if not user or not verify_password(password, user.password):
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+
+    token = create_access_token({"sub": user.email})
+    return {"access_token": token, "token_type": "bearer"}
+7. Module User – Role (routers/user.py)
+from fastapi import APIRouter
+
+router = APIRouter(prefix="/users", tags=["Users"])
+
+@router.get("/me")
+def get_current_user():
+    return {"message": "User info"}
+8.Module Class – StudentClass (routers/class_.py)
+from fastapi import APIRouter
+
+router = APIRouter(prefix="/classes", tags=["Classes"])
+
+@router.post("/")
+def create_class(name: str):
+    return {"message": f"Class {name} created"}
+
+@router.get("/")
+def get_classes():
+    return {"data": []}
+9:Module Project (routers/project.py)
+from fastapi import APIRouter
+
+router = APIRouter(prefix="/projects", tags=["Projects"])
+
+@router.post("/")
+def create_project(title: str):
+    return {"message": f"Project {title} created"}
+
+@router.post("/assign")
+def assign_project(project_id: int, class_id: int):
+    return {"message": "Project assigned to class"}
+Cấu hình CORS + Swagger (main.py)
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from app.routers import auth, user, class_, project
+
+app = FastAPI(
+    title="COSRE Backend API",
+    description="Backend system for Project-Based Learning",
+    version="1.0"
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(auth.router)
+app.include_router(user.router)
+app.include_router(class_.router)
+app.include_router(project.router)
+Chạy server
+uvicorn app.main:app --reload
+•	Swagger: 👉 http://localhost:8000/docs
+•	OpenAPI: 👉 http://localhost:8000/openapi.json
